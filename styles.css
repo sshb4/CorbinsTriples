@@ -1219,3 +1219,27 @@
   #pace:not([hidden]) { grid-template-columns: 1fr; gap: 12px; }
   .triple-event-day a { display: block; }
 }
+
+/* Foldables / tablet widths / desktop-mode phones: stack the hero so the
+   portrait always sits directly above and overlapping the career card,
+   at any viewport width or height. */
+@media (max-width: 980px) {
+  .hero-visual {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
+    gap: 0;
+  }
+  .triple-hero { grid-column: 1; grid-row: 1; }
+  .kpis {
+    grid-column: 1;
+    grid-row: 2;
+    width: min(100%, 420px);
+    margin-inline: auto;
+  }
+  .hero-art-spot {
+    width: 100%;
+    aspect-ratio: 3 / 2;
+    margin-bottom: -6%;
+  }
+  .hero-player-art { object-fit: contain; object-position: center bottom; }
+}
