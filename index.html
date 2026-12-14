@@ -52,7 +52,7 @@
 <script async src="https://www.googletagmanager.com/gtag/js?id=G-S9QST2PH1W"></script>
 <script src="analytics.js"></script>
   <body>
-    <div class="season-banner">See you next year</div>
+    <div class="season-banner" id="offseason" hidden></div>
     <div class="wrap">
       <main class="grid" id="triples-stats">
         <section class="panel hero" aria-label="Current season triples">
@@ -90,27 +90,28 @@
               </div>
             </div>
 
-            <div class="hero-art-spot" aria-label="Corbin Carroll">
-              <img
-                class="hero-player-art"
-                src="./corbinfancy.png"
-                alt=""
-                aria-hidden="true"
-              />
-            </div>
-          </div>
-
-          <div class="kpis" aria-label="Snapshot numbers">
-            <div class="kpi kpi-accent">
-              <div class="kpi-label">Career</div>
-              <div class="kpi-value" id="career-triples">--</div>
-              <div class="kpi-sub" id="career-seasons-main">-- seasons</div>
-              <div class="career-bars" aria-hidden="true">
-                <span></span><span></span><span></span><span></span><span></span>
+            <div class="kpis" aria-label="Snapshot numbers">
+              <div class="hero-art-spot" aria-label="Corbin Carroll">
+                <img
+                  class="hero-player-art"
+                  src="./corbinfancy.png"
+                  alt=""
+                  aria-hidden="true"
+                />
+              </div>
+              <div class="kpi kpi-accent">
+                <div class="kpi-label">Career</div>
+                <div class="kpi-value" id="career-triples">--</div>
+                <div class="kpi-sub" id="career-seasons-main">-- seasons</div>
+                <div id="milestone"></div>
+                <div class="career-bars" aria-hidden="true">
+                  <span></span><span></span><span></span><span></span><span></span>
+                </div>
               </div>
             </div>
           </div>
 
+          <section id="pace" aria-label="Season pace and monthly triples" hidden></section>
           <div class="error" id="error" hidden></div>
         </section>
 
@@ -211,6 +212,7 @@
               Tip jar <span aria-hidden="true">↗</span>
             </a>
           </div>
+          <p class="disclaimer">Independent fan site. Not affiliated with MLB, Corbin Carroll, or the Arizona Diamondbacks.</p>
         </footer>
       </main>
     </div>

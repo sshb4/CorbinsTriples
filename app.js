@@ -4,6 +4,8 @@
       const AUTO_REFRESH_MS = 5 * 60 * 1000;
 
       const els = {
+        milestone: document.getElementById("milestone"),
+        offseason: document.getElementById("offseason"),
         status: document.getElementById("status"),
         seasonTriples: document.getElementById("season-triples"),
         seasonLabel: document.getElementById("season-label"),
@@ -98,14 +100,6 @@
 
       function playerName(profile) {
         return trimText(profile?.fullName) || "Corbin Carroll";
-      }
-
-      function currentTeamName(profile) {
-        return (
-          trimText(profile?.currentTeam?.name) ||
-          trimText(profile?.currentTeam?.clubName) ||
-          "Arizona Diamondbacks"
-        );
       }
 
       async function fetchJson(url, timeoutMs = 15000) {
@@ -572,7 +566,7 @@
           ));
         }
 
-        tripleSvg.setAttribute("aria-label", `${heroNumber.textContent} triples in 2026`);
+        tripleSvg.setAttribute("aria-label", `${heroNumber.textContent} triples in ${arizonaDate(new Date()).slice(0, 4)}`);
       }
 
       function setTripleNumber(value) {
@@ -589,7 +583,7 @@
           numberMain.textContent = String(current);
           numberHighlight.textContent = String(current);
           numberGhosts.forEach((ghost) => { ghost.textContent = String(current); });
-          kineticNumber.setAttribute("aria-label", `${current} triples in 2026`);
+          kineticNumber.setAttribute("aria-label", `${current} triples in ${arizonaDate(new Date()).slice(0, 4)}`);
           renderNumberScene();
           animateSpeedCanvas();
           if (progress < 1) requestAnimationFrame(animateNumber);
@@ -732,7 +726,168 @@
         els.error.hidden = false;
       }
 
-      function renderRecentTriples(events, player, teamName, season) {
+      function readCache(key) {
+        try { return JSON.parse(localStorage.getItem(key)); }
+        catch { return null; }
+      }
+
+      function saveCache(key, value) {
+        try { localStorage.setItem(key, JSON.stringify(value)); }
+        catch { /* Storage is optional in private browsing. */ }
+      }
+
+      function isMlbVideo(value) {
+        try {
+          const url = new URL(value);
+          return url.protocol === "https:" && /(^|\.)mlb\.com$/i.test(url.hostname)
+            && /\.mp4$/i.test(url.pathname);
+        } catch { return false; }
+      }
+
+      function selectClips(items, opponent) {
+        const candidates = [];
+        for (const item of items) {
+          const heading = item.headline || item.title || "";
+          const copy = heading + " " + (item.description || "");
+          const match = /\bCarroll\b.{0,55}?\btriple[sd]?\b(?![- ]play)/i;
+          if (!match.test(copy) || /\b(discusses|interview|recap|condensed game)\b/i.test(heading)) continue;
+          const url = item.playbacks?.find(p => isMlbVideo(p.url))?.url;
+          if (!url) continue;
+          const inning = Number(copy.match(/\b(\d+)(?:st|nd|rd|th)\b/i)?.[1]) || 0;
+          const team = opponent.split(" ").pop().toLowerCase();
+          const score = (match.test(heading) ? 4 : 0) + (inning ? 2 : 0)
+            + (team && copy.toLowerCase().includes(team) ? 1 : 0);
+          candidates.push({ url, inning, score });
+        }
+        // Keep the best clip per inning, in batting order for multi-triple games.
+        candidates.sort((a, b) => b.score - a.score);
+        const best = candidates[0];
+        if (!best?.inning) return best ? [best.url] : [];
+        return candidates.filter((clip, i) => clip.inning &&
+          candidates.findIndex(c => c.inning === clip.inning) === i)
+          .sort((a, b) => a.inning - b.inning).map(c => c.url);
+      }
+
+      async function gameClips(event) {
+        const key = "carroll:clips:" + event.gamePk;
+        const cached = readCache(key);
+        if (Array.isArray(cached) && cached.every(isMlbVideo)) return cached;
+        const data = await fetchJson(`${MLB_BASE}/game/${event.gamePk}/content`);
+        const items = data?.highlights?.highlights?.items;
+        if (!Array.isArray(items)) return [];
+        const clips = selectClips(items, event.opponent);
+        // Allow time for MLB to publish highlights after a game.
+        if (clips.length >= event.count || Date.now() - Date.parse(event.date) > 3 * 86400000) {
+          saveCache(key, clips);
+        }
+        return clips;
+      }
+
+      function addWatchLinks(events) {
+        const requests = new Map();
+        events.slice(0, 5).forEach((event, index) => {
+          if (!event.gamePk) return;
+          const cell = els.recentTriples.children[index].querySelector(".triple-event-day");
+          if (!requests.has(event.gamePk)) requests.set(event.gamePk, gameClips(event));
+          requests.get(event.gamePk).then(clips => {
+            const url = clips[event.playIndex];
+            if (!url) return;
+            const link = document.createElement("a");
+            link.href = url;
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+            link.textContent = "Watch";
+            link.setAttribute("aria-label", `Watch triple vs. ${event.opponent} on ${formatDateLabel(event.date)} (new tab)`);
+            const credit = document.createElement("small");
+            credit.append(link, " Video via MLB.com");
+            cell.append(credit);
+          }).catch(() => {}); // Keep the date alone if content is unavailable.
+        });
+      }
+
+      function renderCareerTotal(total) {
+        els.careerTriples.textContent = fmtNumber(total);
+        const next = (Math.floor(total / 10) + 1) * 10;
+        els.milestone.textContent = `${next - total} away from ${next} career triples`;
+      }
+
+      function arizonaDate(date) {
+        return new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Phoenix" }).format(date);
+      }
+
+      const scheduleUrl = MLB_BASE + "/schedule?sportId=1&teamId=109";
+
+      async function nextGameDays(today) {
+        const end = new Date(Date.parse(today) + 120 * 86400000).toISOString().slice(0, 10);
+        const data = await fetchJson(`${scheduleUrl}&startDate=${today}&endDate=${end}`);
+        const next = data.dates.flatMap(day => day.games).find(game =>
+          game.gameDate && !/postponed|cancel/i.test(game.status?.detailedState));
+        if (!next) return null;
+        return (Date.parse(arizonaDate(new Date(next.gameDate))) - Date.parse(today)) / 86400000;
+      }
+
+      async function gamesPlayed(season) {
+        const data = await fetchJson(scheduleUrl + `&season=${season}&gameType=R` +
+          "&fields=dates,games,gamePk,status,abstractGameState,detailedState");
+        const completed = data.dates.flatMap(day => day.games).filter(game =>
+          game.status.abstractGameState === "Final" && !/postponed|cancel/i.test(game.status.detailedState));
+        return new Set(completed.map(game => game.gamePk)).size;
+      }
+
+      function renderPace(season, current, previous, games, rows) {
+        const pace = document.getElementById("pace");
+        pace.hidden = true;
+        if (!games || !current || !previous) return;
+        const high = Math.max(0, ...rows.map(row => row.triples));
+        const years = rows.filter(row => row.triples === high).map(row => row.season).reverse();
+        const best = high ? `Career high · ${high} (${years.join(", ")})` : "";
+        const months = ["Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct"];
+        const counts = [current, previous].map(events => months.map((_, i) =>
+          events.filter(e => Number(e.date.slice(5, 7)) === i + 3).length));
+        const max = Math.max(1, ...counts.flat());
+        const projected = Math.round(current.length / games * 162);
+        pace.innerHTML = `
+          <div class="pace-summary">
+            <strong>Pace: ${projected} triples</strong>
+            <span>${games} of 162 team games</span>
+            <span>${best}</span>
+          </div>
+          <div class="pace-chart">
+            ${["", ...months].map(m => `<strong>${m}</strong>`).join("")}
+            ${counts.map((values, i) => `<strong>${season - i}</strong>` +
+              values.map(n => `<span class="pace-bar year-${i}" style="--fill:${100 * n / max}%">${n}</span>`).join("")
+            ).join("")}
+          </div>`;
+        pace.hidden = false;
+      }
+
+      async function loadSeasonDetails(season, totals) {
+        const today = arizonaDate(new Date());
+        const current = loadTripleEvents(season);
+        const prior = loadTripleEvents(season - 1);
+        const schedule = nextGameDays(today);
+        const games = gamesPlayed(season);
+        const recent = current.then(async events => {
+          const previous = events.length < 5 ? await prior.catch(() => []) : [];
+          const list = [...events, ...previous].slice(0, 5);
+          renderRecentTriples(list);
+          return list[0];
+        });
+        const [days, last, now, before, played, rows] = await Promise.all(
+          [schedule, recent, current, prior, games, totals].map(task => task.catch(() => null))
+        );
+        if (!now && !els.recentTriples.querySelector(".triple-item")) {
+          els.recentTriples.innerHTML = '<li class="empty">Recent games unavailable.</li>';
+        }
+        els.offseason.hidden = !(days > 7);
+        if (days > 7) {
+          els.offseason.textContent = `${days} days until the next Diamondbacks game.` +
+            (last ? ` Last triple: ${formatDateLabel(last.date)} vs. ${last.opponent}.` : "");
+        }
+        renderPace(season, now, before, played, rows || []);
+      }
+
+      function renderRecentTriples(events) {
         if (!events.length) {
           els.recentTriples.innerHTML = `
             <li class="empty">No triples yet.</li>
@@ -744,7 +899,6 @@
           .slice(0, 5)
           .map((event) => {
             const dayLabel = formatDateLabel(event.date);
-            const venue = event.venue || "";
             const opponent = event.opponent || "Unknown";
             const locationBit = event.homeAway === "home" ? `vs. ${opponent}` : `@ ${opponent}`;
             const logoUrl = teamLogoUrl(opponent);
@@ -759,7 +913,7 @@
             `;
           })
           .join("");
-
+        addWatchLinks(events);
       }
 
       async function markLeagueLeadingSeasons(rows) {
@@ -828,26 +982,8 @@
           .join("");
       }
 
-      function fallbackTripleEvents(split, date, player) {
-        const count = Math.max(1, statValue(split, "triples"));
-        const gameTime = split?.game?.gameDate || split?.game?.date || null;
-        const opponent = extractOpponentName(split);
-        const homeAway = split?.isHome === true ? "home" : "away";
-
-        return Array.from({ length: count }, (_, index) => ({
-          date,
-          gameTime,
-          venue: "",
-          opponent,
-          homeAway,
-          inning: "",
-          half: "",
-          description: `${player} tripled.`,
-          playIndex: index,
-        }));
-      }
-
-      async function loadRecentTripleEvents(season, playerId, player) {
+      async function loadTripleEvents(season) {
+        const playerId = PERSON_ID;
         const gameLogUrl =
           `${MLB_BASE}/people/${playerId}/stats?stats=gameLog&group=hitting` +
           `&gameType=R&season=${season}`;
@@ -862,32 +998,19 @@
           splits = extractSplits(hydratedPayload);
         }
 
-        const tripleGames = splits
-          .map((split, index) => {
-            const triples = statValue(split, "triples");
-            const gamePk = extractGamePk(split);
-            const date = extractSplitDate(split);
-            return {
-              split,
-              index,
-              triples,
-              gamePk,
-              date,
-            };
-          })
-          .filter((entry) => entry.triples > 0 && entry.date)
-          .sort((a, b) => new Date(b.date) - new Date(a.date));
-
-        if (!tripleGames.length) return [];
-
-        return tripleGames
-          .flatMap(({ split, date }) => fallbackTripleEvents(split, date, player))
-          .sort((a, b) => {
-            const dateDiff = new Date(b.date) - new Date(a.date);
-            if (dateDiff !== 0) return dateDiff;
-            return (b.playIndex || 0) - (a.playIndex || 0);
-          })
-          .slice(0, 5);
+        return splits.flatMap(split => {
+          const count = statValue(split, "triples");
+          const date = extractSplitDate(split);
+          if (!count || !date) return [];
+          return Array.from({ length: count }, (_, playIndex) => ({
+            date, count, playIndex,
+            gamePk: extractGamePk(split),
+            gameNumber: split.game?.gameNumber || 1,
+            opponent: extractOpponentName(split),
+            homeAway: split.isHome ? "home" : "away",
+          }));
+        }).sort((a, b) => b.date.localeCompare(a.date) ||
+          b.gameNumber - a.gameNumber || b.playIndex - a.playIndex);
       }
 
       async function loadData(canRetry = true) {
@@ -898,7 +1021,7 @@
         els.refreshButton.disabled = true;
 
         try {
-          const season = new Date().getFullYear();
+          const season = Number(arizonaDate(new Date()).slice(0, 4));
           els.seasonLabel.textContent = `TRIPLES IN ${season}`;
 
           const profileUrl = `${MLB_BASE}/people/${PERSON_ID}`;
@@ -921,30 +1044,38 @@
               return payload;
             }),
             fetchJson(careerUrl).then((payload) => {
-              els.careerTriples.textContent = fmtNumber(careerTriplesFrom(payload));
+              renderCareerTotal(careerTriplesFrom(payload));
               return payload;
             }),
             fetchJson(yearByYearUrl).then((payload) => {
               const rows = groupCareerByYear(payload);
-              els.careerSeasonsMain.textContent = `${rows.length} seasons`;
-              renderCareerTable(rows);
+              if (!rows.length) throw new Error("Empty career history");
+              saveCache("carroll:years", rows);
               return payload;
             }),
           ]).then(([seasonRes, careerRes, yearRes]) => {
-            const rows = yearRes.status === "fulfilled" ? groupCareerByYear(yearRes.value) : [];
+            const rows = yearRes.status === "fulfilled" ? groupCareerByYear(yearRes.value) : readCache("carroll:years") || [];
+            if (rows.length) {
+              els.careerSeasonsMain.textContent = `${rows.length} seasons`;
+              renderCareerTable(rows);
+            }
+            if ([seasonRes, careerRes, yearRes].every(r => r.status === "rejected")) {
+              showError(rows.length ? "MLB unavailable. Showing saved totals." : "MLB data unavailable. Retrying shortly.");
+            }
             if (seasonRes.status === "rejected") {
               const fallback = rows.find((row) => String(row.season) === String(season));
-              els.seasonTriples.textContent = fallback ? fmtNumber(fallback.triples) : "--";
-              if (fallback) setTripleNumber(fallback.triples);
+              if (fallback) {
+                els.seasonTriples.textContent = fmtNumber(fallback.triples);
+                setTripleNumber(fallback.triples);
+              }
             }
-            if (careerRes.status === "rejected") {
-              els.careerTriples.textContent = yearRes.status === "fulfilled"
-                ? fmtNumber(rows.reduce((sum, row) => sum + row.triples, 0))
-                : "--";
+            if (careerRes.status === "rejected" && rows.length) {
+              renderCareerTotal(rows.reduce((sum, row) => sum + row.triples, 0));
             }
             return rows;
           });
 
+          const details = loadSeasonDetails(season, totalsPromise);
           const [profileRes, totalsRes, seasonLeaderboardRes, careerLeaderboardRes] = await Promise.allSettled([
             fetchJson(profileUrl),
             totalsPromise,
@@ -955,7 +1086,6 @@
 
           const profile = profileRes.status === "fulfilled" ? profileRes.value?.people?.[0] : null;
           const player = playerName(profile);
-          const teamName = currentTeamName(profile);
 
           els.seasonRankLabel.textContent = season;
           const seasonLeaderboardData =
@@ -986,43 +1116,25 @@
             renderCareerTable(careerRows);
           });
 
-          let recentEvents = [];
-          try {
-            recentEvents = await loadRecentTripleEvents(season, PERSON_ID, player);
-            renderRecentTriples(recentEvents, player, teamName, season);
-          } catch (recentError) {
-            console.error(recentError);
-            els.recentTriples.innerHTML = `
-              <li class="empty">No data.</li>
-            `;
+          await Promise.all([details, careerSeasonsPromise, leadingSeasonsPromise]);
+          if (!els.error.hidden) {
+            lastLoadedAt = null;
+            els.status.textContent = "Offline";
+            if (canRetry) window.setTimeout(() => loadData(false), 1500);
+            return;
           }
-          await Promise.all([careerSeasonsPromise, leadingSeasonsPromise]);
 
           lastLoadedAt = new Date();
           els.status.textContent = `Updated ${timeAgoLabel(lastLoadedAt)}`;
 
         } catch (error) {
           console.error(error);
-          showError(
-            "MLB API unavailable."
-          );
+          if (els.error.hidden) showError("MLB API unavailable.");
+          lastLoadedAt = null;
           els.status.textContent = "Load failed";
           if (canRetry) {
             window.setTimeout(() => loadData(false), 1500);
           }
-          els.seasonTriples.textContent = "--";
-          els.careerTriples.textContent = "--";
-          els.seasonLeaderboard.innerHTML = `<li class="empty">No data.</li>`;
-          els.careerLeaderboard.innerHTML = `<li class="empty">No data.</li>`;
-          els.careerSeasonsMain.textContent = "-- seasons";
-          els.recentTriples.innerHTML = `
-            <li class="empty">No data.</li>
-          `;
-          els.careerTable.innerHTML = `
-            <tr>
-              <td colspan="3" class="empty">No data.</td>
-            </tr>
-          `;
         } finally {
           els.refreshButton.disabled = false;
           loading = false;
