@@ -1,0 +1,29 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Serve site",
+            "type": "process",
+            "command": "python3",
+            "args": ["-u", "-m", "http.server", "8080", "--bind", "127.0.0.1"],
+            "options": { "cwd": "${workspaceFolder}" },
+            "isBackground": true,
+            "problemMatcher": {
+                "owner": "local-server",
+                "pattern": {
+                    "regexp": "^(?!)(.*):(\\d+):(.*)$",
+                    "file": 1,
+                    "line": 2,
+                    "message": 3
+                },
+                "background": {
+                    "activeOnStart": true,
+                    "beginsPattern": "^Starting server",
+                    "endsPattern": "^Serving HTTP on "
+                }
+            },
+            "presentation": { "reveal": "silent", "panel": "dedicated" },
+            "runOptions": { "instanceLimit": 1 }
+        }
+    ]
+}

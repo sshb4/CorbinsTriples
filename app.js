@@ -4,7 +4,6 @@
       const AUTO_REFRESH_MS = 5 * 60 * 1000;
 
       const els = {
-        milestone: document.getElementById("milestone"),
         offseason: document.getElementById("offseason"),
         status: document.getElementById("status"),
         seasonTriples: document.getElementById("season-triples"),
@@ -749,7 +748,7 @@
         for (const item of items) {
           const heading = item.headline || item.title || "";
           const copy = heading + " " + (item.description || "");
-          const match = /\bCarroll\b.{0,55}?\btriple[sd]?\b(?![- ]play)/i;
+          const match = /\b(?:Corbin\s+)?Carroll(?:'s)?\b.{0,80}?\btriple[sd]?\b(?![- ]play)|\btriple[sd]?\b.{0,80}?\b(?:Corbin\s+)?Carroll(?:'s)?\b/i;
           if (!match.test(copy) || /\b(discusses|interview|recap|condensed game)\b/i.test(heading)) continue;
           const url = item.playbacks?.find(p => isMlbVideo(p.url))?.url;
           if (!url) continue;
@@ -776,10 +775,11 @@
         const items = data?.highlights?.highlights?.items;
         if (!Array.isArray(items)) return [];
         const clips = selectClips(items, event.opponent);
-        // Allow time for MLB to publish highlights after a game.
-        if (clips.length >= event.count || Date.now() - Date.parse(event.date) > 3 * 86400000) {
-          saveCache(key, clips);
-        }
+        // Cache only once every triple in the game has a clip; otherwise
+        // retry on later loads until MLB publishes the highlight.
+        if (clips.length >= event.count) saveCache(key, clips);
+        else console.warn("No highlight yet for triple", event.date, event.opponent,
+          "gamePk", event.gamePk, "found", clips.length, "of", event.count);
         return clips;
       }
 
@@ -801,14 +801,12 @@
             const credit = document.createElement("small");
             credit.append(link, " Video via MLB.com");
             cell.append(credit);
-          }).catch(() => {}); // Keep the date alone if content is unavailable.
+          }).catch(err => console.warn("Watch link lookup failed", event.date, event.opponent, err));
         });
       }
 
       function renderCareerTotal(total) {
         els.careerTriples.textContent = fmtNumber(total);
-        const next = (Math.floor(total / 10) + 1) * 10;
-        els.milestone.textContent = `${next - total} away from ${next} career triples`;
       }
 
       function arizonaDate(date) {
@@ -840,24 +838,44 @@
         if (!games || !current || !previous) return;
         const high = Math.max(0, ...rows.map(row => row.triples));
         const years = rows.filter(row => row.triples === high).map(row => row.season).reverse();
-        const best = high ? `Career high · ${high} (${years.join(", ")})` : "";
-        const months = ["Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct"];
-        const counts = [current, previous].map(events => months.map((_, i) =>
-          events.filter(e => Number(e.date.slice(5, 7)) === i + 3).length));
-        const max = Math.max(1, ...counts.flat());
+        const best = high ? `Career high \u00b7 ${high} (${years.join(", ")})` : "";
         const projected = Math.round(current.length / games * 162);
+        const W = 640, H = 190, L = 34, R = 44, T = 14, B = 26;
+        const maxY = Math.max(high, current.length, previous.length, 1);
+        const x = g => L + (W - L - R) * Math.min(g, 162) / 162;
+        const y = n => H - B - (H - T - B) * n / maxY;
+        const line = events => {
+          const pts = [[0, 0]];
+          [...events].sort((a, b) => a.gameNumber - b.gameNumber)
+            .forEach((e, i) => pts.push([e.gameNumber, i + 1]));
+          return pts.map(([g, n], i) =>
+            (i ? `L${x(g).toFixed(1)},${y(pts[i - 1][1]).toFixed(1)} ` : `M${x(g).toFixed(1)},${y(n).toFixed(1)} `) +
+            `L${x(g).toFixed(1)},${y(n).toFixed(1)}`).join(" ");
+        };
+        const endLabel = (events, cls) => events.length
+          ? `<text class="pace-end ${cls}" x="${x(Math.max(...events.map(e => e.gameNumber))) + 6}" y="${y(events.length) + 4}">${events.length}</text>` : "";
         pace.innerHTML = `
           <div class="pace-summary">
             <strong>Pace: ${projected} triples</strong>
             <span>${games} of 162 team games</span>
             <span>${best}</span>
+            <span class="pace-legend"><i class="pace-key current"></i>${season}
+              <i class="pace-key previous"></i>${season - 1}
+              <i class="pace-key high"></i>Career high</span>
           </div>
-          <div class="pace-chart">
-            ${["", ...months].map(m => `<strong>${m}</strong>`).join("")}
-            ${counts.map((values, i) => `<strong>${season - i}</strong>` +
-              values.map(n => `<span class="pace-bar year-${i}" style="--fill:${100 * n / max}%">${n}</span>`).join("")
-            ).join("")}
-          </div>`;
+          <svg class="pace-svg" viewBox="0 0 ${W} ${H}" role="img"
+               aria-label="Cumulative triples by team game, ${season} versus ${season - 1}">
+            <line class="pace-axis" x1="${L}" y1="${y(0)}" x2="${W - R}" y2="${y(0)}" />
+            ${high ? `<line class="pace-high" x1="${L}" y1="${y(high)}" x2="${W - R}" y2="${y(high)}" />
+            <text class="pace-tick" x="${L - 6}" y="${y(high) + 4}" text-anchor="end">${high}</text>` : ""}
+            <text class="pace-tick" x="${L - 6}" y="${y(0) + 4}" text-anchor="end">0</text>
+            <text class="pace-tick" x="${L}" y="${H - 6}">Game 1</text>
+            <text class="pace-tick" x="${W - R}" y="${H - 6}" text-anchor="end">162</text>
+            <path class="pace-line previous" d="${line(previous)}" />
+            <path class="pace-line current" d="${line(current)}" />
+            ${endLabel(previous, "previous")}
+            ${endLabel(current, "current")}
+          </svg>`;
         pace.hidden = false;
       }
 
