@@ -817,7 +817,7 @@
 
       async function nextGameDays(today) {
         const end = new Date(Date.parse(today) + 120 * 86400000).toISOString().slice(0, 10);
-        const data = await fetchJson(`${scheduleUrl}&startDate=${today}&endDate=${end}`);
+        const data = await fetchJson(`${scheduleUrl}&gameType=R&startDate=${today}&endDate=${end}`);
         const next = data.dates.flatMap(day => day.games).find(game =>
           game.gameDate && !/postponed|cancel/i.test(game.status?.detailedState));
         if (!next) return null;
@@ -832,10 +832,10 @@
         return new Set(completed.map(game => game.gamePk)).size;
       }
 
-      function renderPace(season, current, previous, games, rows) {
+      function renderPace(season, current, previous, games, rows, days) {
         const pace = document.getElementById("pace");
         pace.hidden = true;
-        if (!games || !current || !previous) return;
+        if (!games || games >= 162 || days > 7 || !current || !previous) return;
         const high = Math.max(0, ...rows.map(row => row.triples));
         const years = rows.filter(row => row.triples === high).map(row => row.season).reverse();
         const best = high ? `Career high \u00b7 ${high} (${years.join(", ")})` : "";
@@ -899,10 +899,10 @@
         }
         els.offseason.hidden = !(days > 7);
         if (days > 7) {
-          els.offseason.textContent = `${days} days until the next Diamondbacks game.` +
+          els.offseason.textContent = `${days} days until Opening Day.` +
             (last ? ` Last triple: ${formatDateLabel(last.date)} vs. ${last.opponent}.` : "");
         }
-        renderPace(season, now, before, played, rows || []);
+        renderPace(season, now, before, played, rows || [], days);
       }
 
       function renderRecentTriples(events) {
@@ -1016,6 +1016,11 @@
           splits = extractSplits(hydratedPayload);
         }
 
+        const sched = await fetchJson(scheduleUrl + `&season=${season}&gameType=R` +
+          "&fields=dates,games,gamePk,status,abstractGameState,detailedState").catch(() => null);
+        const gameNumbers = new Map((sched?.dates || []).flatMap(day => day.games)
+          .filter(game => !/postponed|cancel/i.test(game.status?.detailedState))
+          .map((game, i) => [game.gamePk, i + 1]));
         return splits.flatMap(split => {
           const count = statValue(split, "triples");
           const date = extractSplitDate(split);
@@ -1023,7 +1028,7 @@
           return Array.from({ length: count }, (_, playIndex) => ({
             date, count, playIndex,
             gamePk: extractGamePk(split),
-            gameNumber: split.game?.gameNumber || 1,
+            gameNumber: gameNumbers.get(extractGamePk(split)) || split.game?.gameNumber || 1,
             opponent: extractOpponentName(split),
             homeAway: split.isHome ? "home" : "away",
           }));
